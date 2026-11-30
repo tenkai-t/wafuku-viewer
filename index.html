@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>和服キャラ 着せ替えビューア</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; }
+  body {
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif;
+    background: linear-gradient(180deg, #fdf1ec 0%, #f7e3ee 70%, #efd9e8 100%);
+    color:#5c3a4a;
+    display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  header { padding: 14px 16px 4px; text-align:center; }
+  header h1 { font-size: 21px; letter-spacing: .04em; color:#9c4a6e; }
+  header p { font-size: 13px; color:#b07e97; margin-top:2px; }
+  #stage { flex:1; position:relative; min-height:0; }
+  #stage canvas { display:block; }
+  #loading {
+    position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:10px;
+    font-size:15px; color:#9c4a6e; pointer-events:none; z-index:5;
+  }
+  #bar { width:min(70vw, 280px); height:10px; border-radius:6px; background:#ffffffa8; overflow:hidden; }
+  #barfill { height:100%; width:0%; background:#e08bb0; border-radius:6px; transition:width .2s; }
+  .rowlabel { text-align:center; font-size:12px; font-weight:700; color:#b07e97; padding-top:8px; }
+  .anims {
+    padding: 6px 12px 2px;
+    display:flex; gap:8px; justify-content:center; flex-wrap:wrap;
+  }
+  .anims button {
+    font-family:inherit; font-size:15px; font-weight:700;
+    padding: 10px 15px; border-radius:999px; border:2px solid #c05c87;
+    background:#fff; color:#c05c87; cursor:pointer;
+    box-shadow: 0 2px 6px rgba(156,74,110,.16);
+  }
+  .anims button.on { background:#c05c87; color:#fff; }
+  .outfits button { border-color:#7a6fb0; color:#7a6fb0; }
+  .outfits button.on { background:#7a6fb0; color:#fff; }
+  .hint { text-align:center; font-size:12px; color:#bd93a7; padding:8px 10px calc(10px + env(safe-area-inset-bottom)); }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <h1>🎀 和服キャラ 着せ替えビューア 🎀</h1>
+  <p>衣装ボタンで着せ替え、下のボタンで動きを切り替えられます</p>
+</header>
+
+<div id="stage">
+  <div id="loading">
+    <div>読み込み中…</div>
+    <div id="bar"><div id="barfill"></div></div>
+    <div id="pct">0%</div>
+  </div>
+</div>
+
+<div class="rowlabel">👘 衣装</div>
+<div class="anims outfits" id="outfits"></div>
+<div class="rowlabel">🎬 動き</div>
+<div class="anims" id="anims"></div>
+<div class="hint">ドラッグ＝回す ／ ホイール・ピンチ＝拡大・縮小 ／ 右ドラッグ・2本指ドラッグ＝移動</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ANIMS = [
+  { name: 'Idle_9',           label: '🧍 待機' },
+  { name: 'Walking_Woman',    label: '🚶 歩く' },
+  { name: 'Running',          label: '🏃 走る' },
+  { name: 'Happy_jump_f',     label: '⬆ ジャンプ' },
+  { name: 'Chair_Sit_Idle_F', label: '🪑 椅子に座る' },
+  { name: 'Sleep_Normally',   label: '😴 寝る' },
+  { name: 'Wave_One_Hand',    label: '👋 手を振る' },
+];
+const OUTFITS = [
+  { id: 'wafuku',  label: '👘 和服' },
+  { id: 'costume', label: '🎀 新しい衣装' },
+];
+
+const stage = document.getElementById('stage');
+const loadingEl = document.getElementById('loading');
+const barfill = document.getElementById('barfill');
+const pct = document.getElementById('pct');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+camera.position.set(0.7, 1.25, 3.4);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.85, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.5;
+controls.maxDistance = 8;
+controls.maxPolarAngle = Math.PI * 0.55;
+controls.update();
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const hemi = new THREE.HemisphereLight(0xfff6ea, 0xe0c8d4, 0.3);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.9);
+sun.position.set(2.5, 4.5, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -2; sun.shadow.camera.right = 2;
+sun.shadow.camera.top = 3; sun.shadow.camera.bottom = -2;
+sun.shadow.camera.far = 15;
+sun.shadow.bias = -0.0005;
+sun.shadow.radius = 4;
+scene.add(sun);
+
+// Soft ground disc + shadow catcher + faint grid
+const disc = new THREE.Mesh(
+  new THREE.CircleGeometry(2.6, 48),
+  new THREE.MeshStandardMaterial({ color: 0xf6e3ec, roughness: 1, metalness: 0 })
+);
+disc.rotation.x = -Math.PI / 2;
+disc.position.y = -0.001;
+scene.add(disc);
+const shadowCatcher = new THREE.Mesh(
+  new THREE.CircleGeometry(2.6, 48),
+  new THREE.ShadowMaterial({ opacity: 0.18 })
+);
+shadowCatcher.rotation.x = -Math.PI / 2;
+shadowCatcher.receiveShadow = true;
+scene.add(shadowCatcher);
+const grid = new THREE.GridHelper(5.2, 26, 0xd4a3ba, 0xe9cbda);
+grid.material.transparent = true;
+grid.material.opacity = 0.35;
+grid.position.y = 0.001;
+scene.add(grid);
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(stage);
+resize();
+
+// ---- Buttons ----
+const animBtnWrap = document.getElementById('anims');
+const animButtons = {};
+for (const a of ANIMS) {
+  const b = document.createElement('button');
+  b.textContent = a.label;
+  b.dataset.anim = a.name;
+  b.addEventListener('click', () => selectAnim(a.name));
+  animBtnWrap.appendChild(b);
+  animButtons[a.name] = b;
+}
+const outfitBtnWrap = document.getElementById('outfits');
+const outfitButtons = {};
+for (const o of OUTFITS) {
+  const b = document.createElement('button');
+  b.textContent = o.label;
+  b.dataset.outfit = o.id;
+  b.addEventListener('click', () => selectOutfit(o.id));
+  outfitBtnWrap.appendChild(b);
+  outfitButtons[o.id] = b;
+}
+
+// ---- Models / animation ----
+// models[id] = { group, mixer, actions:{name:action}, current:action|null, parts:{common,outfit} }
+const models = {};
+let currentAnim = null;
+let currentOutfit = 'wafuku';
+let ready = false;
+
+function applyVisibility() {
+  const w = models.wafuku, c = models.costume;
+  if (!w || !c) return;
+  // Base body (head/hair/face/neck/hands) always comes from the wafuku model.
+  w.parts.common.visible = true;
+  w.parts.outfit.visible = (currentOutfit === 'wafuku');
+  // The costume model's own common part is never shown (would double the head/hands).
+  c.parts.common.visible = false;
+  c.parts.outfit.visible = (currentOutfit === 'costume');
+}
+
+function selectOutfit(id) {
+  currentOutfit = id;
+  for (const o of OUTFITS) outfitButtons[o.id].classList.toggle('on', o.id === id);
+  applyVisibility();
+}
+
+function selectAnim(name) {
+  let any = false;
+  for (const id of Object.keys(models)) {
+    const m = models[id];
+    const action = m.actions[name];
+    if (!action) continue;
+    any = true;
+    if (m.current && m.current !== action) {
+      action.reset().fadeIn(0.35).play();
+      m.current.fadeOut(0.35);
+    } else if (!m.current) {
+      action.reset().play();
+    }
+    m.current = action;
+  }
+  if (!any) return;
+  for (const a of ANIMS) animButtons[a.name].classList.toggle('on', a.name === name);
+  currentAnim = name;
+}
+
+const manager = new THREE.LoadingManager();
+manager.onProgress = (url, loaded, total) => {
+  const p = total ? Math.round(loaded / total * 100) : 0;
+  barfill.style.width = p + '%';
+  pct.textContent = p + '%';
+};
+
+const loader = new GLTFLoader(manager);
+let loadedCount = 0;
+function loadModel(id, url) {
+  loader.load(url, (gltf) => {
+    const group = gltf.scene;
+    const parts = {};
+    group.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.frustumCulled = false;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) m.envMapIntensity = 0.4;
+        if (o.name === 'common' || o.name === 'outfit') parts[o.name] = o;
+      }
+    });
+    scene.add(group);
+    const mixer = new THREE.AnimationMixer(group);
+    const actions = {};
+    for (const clip of gltf.animations) {
+      const action = mixer.clipAction(clip);
+      action.setLoop(THREE.LoopRepeat);
+      actions[clip.name] = action;
+    }
+    models[id] = { group, mixer, actions, current: null, parts };
+    loadedCount++;
+    if (loadedCount === 2) {
+      ready = true;
+      loadingEl.style.display = 'none';
+      selectOutfit('wafuku');
+      selectAnim('Idle_9');
+    }
+  }, undefined, (err) => {
+    pct.textContent = '読み込みに失敗しました。通信環境の良い場所で開き直してください';
+    console.error(err);
+  });
+}
+loadModel('wafuku', 'wafuku_parts.glb');
+loadModel('costume', 'costume_parts.glb');
+
+// Hooks for automated verification.
+window.__viewer = {
+  scene, camera, renderer, controls, models,
+  selectAnim, selectOutfit,
+  get currentAnim() { return currentAnim; },
+  get currentOutfit() { return currentOutfit; },
+  get ready() { return ready; },
+};
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  // Both mixers advance by the same dt so the two skeletons stay in phase.
+  for (const id of Object.keys(models)) models[id].mixer.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
