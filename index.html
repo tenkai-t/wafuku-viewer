@@ -281,8 +281,8 @@ function loadModel(id, url) {
     console.error(err);
   });
 }
-loadModel('wafuku', 'wafuku_parts.glb?v=20261130-2');
-loadModel('costume', 'costume_parts.glb?v=20261130-2');
+loadModel('wafuku', 'wafuku_parts.glb?v=20261130-3');
+loadModel('costume', 'costume_parts.glb?v=20261130-3');
 
 // Hooks for automated verification.
 window.__viewer = {
@@ -295,9 +295,20 @@ window.__viewer = {
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  // Both mixers advance by the same dt so the two skeletons stay in phase.
-  for (const id of Object.keys(models)) models[id].mixer.update(dt);
+  // Advance the mixers in steps of at most 0.05s, but cover the real elapsed
+  // time (capped at 0.5s per frame). A plain 0.05s clamp makes playback crawl
+  // in slow motion whenever the frame rate is low (software rendering,
+  // throttled tab): a 0.35s crossfade then takes many seconds of wall time
+  // and a pose change looks as if it never happens. Substepping keeps the
+  // motion in real time; at normal frame rates this is a single step,
+  // exactly as before.
+  let remaining = Math.min(clock.getDelta(), 0.5);
+  while (remaining > 0) {
+    const step = Math.min(remaining, 0.05);
+    // Both mixers advance by the same step so the two skeletons stay in phase.
+    for (const id of Object.keys(models)) models[id].mixer.update(step);
+    remaining -= step;
+  }
   controls.update();
   renderer.render(scene, camera);
 });
