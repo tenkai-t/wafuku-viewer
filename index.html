@@ -202,6 +202,8 @@ function applyVisibility() {
   // Base body (head/hair/face/neck/hands) always comes from the wafuku model.
   w.parts.common.visible = true;
   w.parts.outfit.visible = (currentOutfit === 'wafuku');
+  // Neck bridge (skin tube on the wafuku skeleton) fills the neck seam only in costume mode.
+  if (w.parts.bridge) w.parts.bridge.visible = (currentOutfit === 'costume');
   // The costume model's own common part is never shown (would double the head/hands).
   c.parts.common.visible = false;
   c.parts.outfit.visible = (currentOutfit === 'costume');
@@ -252,7 +254,7 @@ function loadModel(id, url) {
         o.frustumCulled = false;
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) m.envMapIntensity = 0.4;
-        if (o.name === 'common' || o.name === 'outfit') parts[o.name] = o;
+        if (o.name === 'common' || o.name === 'outfit' || o.name === 'bridge') parts[o.name] = o;
       }
     });
     scene.add(group);
