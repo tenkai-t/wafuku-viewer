@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>和服キャラ 着せ替えビューア</title>
+<title>和服キャラ ビューア（新しい衣装）</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html, body { height:100%; }
@@ -38,8 +38,6 @@
     box-shadow: 0 2px 6px rgba(156,74,110,.16);
   }
   .anims button.on { background:#c05c87; color:#fff; }
-  .outfits button { border-color:#7a6fb0; color:#7a6fb0; }
-  .outfits button.on { background:#7a6fb0; color:#fff; }
   .hint { text-align:center; font-size:12px; color:#bd93a7; padding:8px 10px calc(10px + env(safe-area-inset-bottom)); }
 </style>
 <script type="importmap">
@@ -53,8 +51,8 @@
 </head>
 <body>
 <header>
-  <h1>🎀 和服キャラ 着せ替えビューア 🎀</h1>
-  <p>衣装ボタンで着せ替え、下のボタンで動きを切り替えられます</p>
+  <h1>🎀 和服キャラ ビューア（新しい衣装）🎀</h1>
+  <p>下のボタンで動きを切り替えられます</p>
 </header>
 
 <div id="stage">
@@ -65,8 +63,6 @@
   </div>
 </div>
 
-<div class="rowlabel">👘 衣装</div>
-<div class="anims outfits" id="outfits"></div>
 <div class="rowlabel">🎬 動き</div>
 <div class="anims" id="anims"></div>
 <div class="hint">ドラッグ＝回す ／ ホイール・ピンチ＝拡大・縮小 ／ 右ドラッグ・2本指ドラッグ＝移動</div>
@@ -85,10 +81,6 @@ const ANIMS = [
   { name: 'Chair_Sit_Idle_F', label: '🪑 椅子に座る' },
   { name: 'Sleep_Normally',   label: '😴 寝る' },
   { name: 'Wave_One_Hand',    label: '👋 手を振る' },
-];
-const OUTFITS = [
-  { id: 'wafuku',  label: '👘 和服' },
-  { id: 'costume', label: '🎀 新しい衣装' },
 ];
 
 const stage = document.getElementById('stage');
@@ -178,62 +170,26 @@ for (const a of ANIMS) {
   animBtnWrap.appendChild(b);
   animButtons[a.name] = b;
 }
-const outfitBtnWrap = document.getElementById('outfits');
-const outfitButtons = {};
-for (const o of OUTFITS) {
-  const b = document.createElement('button');
-  b.textContent = o.label;
-  b.dataset.outfit = o.id;
-  b.addEventListener('click', () => selectOutfit(o.id));
-  outfitBtnWrap.appendChild(b);
-  outfitButtons[o.id] = b;
-}
 
-// ---- Models / animation ----
-// models[id] = { group, mixer, actions:{name:action}, current:action|null, parts:{common,outfit} }
-const models = {};
+// ---- Model / animation ----
+// Single model: the new-costume character. Her own common parts (head/hair/
+// ribbon/face/neck/hands) and outfit parts are shown together, exactly as in
+// the dress-up viewer's costume mode - no cross-model mixing, no neck bridge.
+let model = null; // { group, mixer, actions:{name:action}, current:action|null }
 let currentAnim = null;
-let currentOutfit = 'wafuku';
 let ready = false;
 
-function applyVisibility() {
-  const w = models.wafuku, c = models.costume;
-  if (!w || !c) return;
-  // Each outfit is shown with its OWN model's common parts (head/hair/face/neck/hands).
-  // Mixing the wafuku head onto the costume body stretched the neck, because the two
-  // skeletons diverge by ~3cm at the neck during motion. Same-model parts keep the
-  // neck natural; both models are the same character, so the person does not change.
-  const wafukuOn = (currentOutfit === 'wafuku');
-  w.parts.common.visible = wafukuOn;
-  w.parts.outfit.visible = wafukuOn;
-  // The neck bridge tube is no longer used (it only papered over the cross-model seam).
-  if (w.parts.bridge) w.parts.bridge.visible = false;
-  c.parts.common.visible = !wafukuOn;
-  c.parts.outfit.visible = !wafukuOn;
-}
-
-function selectOutfit(id) {
-  currentOutfit = id;
-  for (const o of OUTFITS) outfitButtons[o.id].classList.toggle('on', o.id === id);
-  applyVisibility();
-}
-
 function selectAnim(name) {
-  let any = false;
-  for (const id of Object.keys(models)) {
-    const m = models[id];
-    const action = m.actions[name];
-    if (!action) continue;
-    any = true;
-    if (m.current && m.current !== action) {
-      action.reset().fadeIn(0.35).play();
-      m.current.fadeOut(0.35);
-    } else if (!m.current) {
-      action.reset().play();
-    }
-    m.current = action;
+  if (!model) return;
+  const action = model.actions[name];
+  if (!action) return;
+  if (model.current && model.current !== action) {
+    action.reset().fadeIn(0.35).play();
+    model.current.fadeOut(0.35);
+  } else if (!model.current) {
+    action.reset().play();
   }
-  if (!any) return;
+  model.current = action;
   for (const a of ANIMS) animButtons[a.name].classList.toggle('on', a.name === name);
   currentAnim = name;
 }
@@ -246,56 +202,47 @@ manager.onProgress = (url, loaded, total) => {
 };
 
 const loader = new GLTFLoader(manager);
-let loadedCount = 0;
-function loadModel(id, url) {
-  loader.load(url, (gltf) => {
-    const group = gltf.scene;
-    const parts = {};
-    group.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.frustumCulled = false;
-        const mats = Array.isArray(o.material) ? o.material : [o.material];
-        for (const m of mats) m.envMapIntensity = 0.4;
-        if (o.name === 'common' || o.name === 'outfit' || o.name === 'bridge') parts[o.name] = o;
-      }
-    });
-    scene.add(group);
-    const mixer = new THREE.AnimationMixer(group);
-    const actions = {};
-    for (const clip of gltf.animations) {
-      const action = mixer.clipAction(clip);
-      action.setLoop(THREE.LoopRepeat);
-      actions[clip.name] = action;
+loader.load('costume_parts.glb?v=20261130-5', (gltf) => {
+  const group = gltf.scene;
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.frustumCulled = false;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) m.envMapIntensity = 0.4;
+      // The neck bridge belonged to the removed cross-model mode; never show it.
+      if (o.name === 'bridge') o.visible = false;
     }
-    models[id] = { group, mixer, actions, current: null, parts };
-    loadedCount++;
-    if (loadedCount === 2) {
-      ready = true;
-      loadingEl.style.display = 'none';
-      selectOutfit('wafuku');
-      selectAnim('Idle_9');
-    }
-  }, undefined, (err) => {
-    pct.textContent = '読み込みに失敗しました。通信環境の良い場所で開き直してください';
-    console.error(err);
   });
-}
-loadModel('wafuku', 'wafuku_parts.glb?v=20261130-4');
-loadModel('costume', 'costume_parts.glb?v=20261130-4');
+  scene.add(group);
+  const mixer = new THREE.AnimationMixer(group);
+  const actions = {};
+  for (const clip of gltf.animations) {
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat);
+    actions[clip.name] = action;
+  }
+  model = { group, mixer, actions, current: null };
+  ready = true;
+  loadingEl.style.display = 'none';
+  selectAnim('Idle_9');
+}, undefined, (err) => {
+  pct.textContent = '読み込みに失敗しました。通信環境の良い場所で開き直してください';
+  console.error(err);
+});
 
 // Hooks for automated verification.
 window.__viewer = {
-  scene, camera, renderer, controls, models,
-  selectAnim, selectOutfit,
+  scene, camera, renderer, controls,
+  get model() { return model; },
+  selectAnim,
   get currentAnim() { return currentAnim; },
-  get currentOutfit() { return currentOutfit; },
   get ready() { return ready; },
 };
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  // Advance the mixers in steps of at most 0.05s, but cover the real elapsed
+  // Advance the mixer in steps of at most 0.05s, but cover the real elapsed
   // time (capped at 0.5s per frame). A plain 0.05s clamp makes playback crawl
   // in slow motion whenever the frame rate is low (software rendering,
   // throttled tab): a 0.35s crossfade then takes many seconds of wall time
@@ -305,8 +252,7 @@ renderer.setAnimationLoop(() => {
   let remaining = Math.min(clock.getDelta(), 0.5);
   while (remaining > 0) {
     const step = Math.min(remaining, 0.05);
-    // Both mixers advance by the same step so the two skeletons stay in phase.
-    for (const id of Object.keys(models)) models[id].mixer.update(step);
+    if (model) model.mixer.update(step);
     remaining -= step;
   }
   controls.update();
