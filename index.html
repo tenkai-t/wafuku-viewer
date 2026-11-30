@@ -199,14 +199,17 @@ let ready = false;
 function applyVisibility() {
   const w = models.wafuku, c = models.costume;
   if (!w || !c) return;
-  // Base body (head/hair/face/neck/hands) always comes from the wafuku model.
-  w.parts.common.visible = true;
-  w.parts.outfit.visible = (currentOutfit === 'wafuku');
-  // Neck bridge (skin tube on the wafuku skeleton) fills the neck seam only in costume mode.
-  if (w.parts.bridge) w.parts.bridge.visible = (currentOutfit === 'costume');
-  // The costume model's own common part is never shown (would double the head/hands).
-  c.parts.common.visible = false;
-  c.parts.outfit.visible = (currentOutfit === 'costume');
+  // Each outfit is shown with its OWN model's common parts (head/hair/face/neck/hands).
+  // Mixing the wafuku head onto the costume body stretched the neck, because the two
+  // skeletons diverge by ~3cm at the neck during motion. Same-model parts keep the
+  // neck natural; both models are the same character, so the person does not change.
+  const wafukuOn = (currentOutfit === 'wafuku');
+  w.parts.common.visible = wafukuOn;
+  w.parts.outfit.visible = wafukuOn;
+  // The neck bridge tube is no longer used (it only papered over the cross-model seam).
+  if (w.parts.bridge) w.parts.bridge.visible = false;
+  c.parts.common.visible = !wafukuOn;
+  c.parts.outfit.visible = !wafukuOn;
 }
 
 function selectOutfit(id) {
