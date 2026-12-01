@@ -77,11 +77,14 @@ const ANIMS = [
   { name: 'Idle_9',           label: '🧍 待機' },
   { name: 'Walking_Woman',    label: '🚶 歩く' },
   { name: 'Running',          label: '🏃 走る' },
-  { name: 'Happy_jump_f',     label: '⬆ ジャンプ' },
+  { name: 'Jump_Small',       label: '⬆ ジャンプ' },
   { name: 'Chair_Sit_Idle_F', label: '🪑 椅子に座る' },
   { name: 'Sleep_Normally',   label: '😴 寝る' },
   { name: 'Wave_One_Hand',    label: '👋 手を振る' },
+  { name: 'Cycling',          label: '🚲 自転車' },
 ];
+const SLEEP_ANIM = 'Sleep_Normally';
+const CLOSED_TEX_URL = 'texture_closed.png?v=20261201-6';
 
 const stage = document.getElementById('stage');
 const loadingEl = document.getElementById('loading');
@@ -178,6 +181,31 @@ for (const a of ANIMS) {
 let model = null; // { group, mixer, actions:{name:action}, current:action|null }
 let currentAnim = null;
 let ready = false;
+let bakedMaterial = null;
+let originalMap = null;
+let closedTex = null;
+let closedTexReady = false;
+
+// Preload the closed-eyes texture so the swap is instant. The model uses a
+// single BakedMaterial shared by the common and outfit parts, so one map
+// swap covers the face.
+new THREE.TextureLoader().load(CLOSED_TEX_URL, (tex) => {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false; // match glTF UV convention of the embedded texture
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  closedTex = tex;
+  closedTexReady = true;
+  if (currentAnim === SLEEP_ANIM) applyTextureFor(currentAnim);
+});
+
+function applyTextureFor(animName) {
+  if (!bakedMaterial || !originalMap) return;
+  const target = (animName === SLEEP_ANIM && closedTexReady) ? closedTex : originalMap;
+  if (bakedMaterial.map !== target) {
+    bakedMaterial.map = target;
+    bakedMaterial.needsUpdate = true;
+  }
+}
 
 function selectAnim(name) {
   if (!model) return;
@@ -192,6 +220,7 @@ function selectAnim(name) {
   model.current = action;
   for (const a of ANIMS) animButtons[a.name].classList.toggle('on', a.name === name);
   currentAnim = name;
+  applyTextureFor(name);
 }
 
 const manager = new THREE.LoadingManager();
@@ -202,14 +231,20 @@ manager.onProgress = (url, loaded, total) => {
 };
 
 const loader = new GLTFLoader(manager);
-loader.load('costume_parts.glb?v=20261130-5', (gltf) => {
+loader.load('costume_full.glb?v=20261201-6', (gltf) => {
   const group = gltf.scene;
   group.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true;
       o.frustumCulled = false;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of mats) m.envMapIntensity = 0.4;
+      for (const m of mats) {
+        m.envMapIntensity = 0.4;
+        if (m.name === 'BakedMaterial') {
+          bakedMaterial = m;
+          originalMap = m.map;
+        }
+      }
       // The neck bridge belonged to the removed cross-model mode; never show it.
       if (o.name === 'bridge') o.visible = false;
     }
@@ -238,6 +273,9 @@ window.__viewer = {
   selectAnim,
   get currentAnim() { return currentAnim; },
   get ready() { return ready; },
+  get material() { return bakedMaterial; },
+  get originalMap() { return originalMap; },
+  get closedTex() { return closedTex; },
 };
 
 const clock = new THREE.Clock();
