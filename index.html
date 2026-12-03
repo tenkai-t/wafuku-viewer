@@ -232,7 +232,7 @@ manager.onProgress = (url, loaded, total) => {
 };
 
 const loader = new GLTFLoader(manager);
-loader.load('costume_full.glb?v=20261201-8', (gltf) => {
+loader.load('costume_full.glb?v=20261203-1', (gltf) => {
   const group = gltf.scene;
   group.traverse((o) => {
     if (o.isMesh) {
